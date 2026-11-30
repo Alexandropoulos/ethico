@@ -4,6 +4,7 @@ import tarfile
 import requests
 import subprocess
 import os
+import shutil
 
 try:
     from Cython.Build import cythonize
@@ -80,9 +81,16 @@ class BuildExtWrapper(build_ext):
 
     def _download_cudd(self):
         """Download and extract CUDD if not already available."""
-        if os.path.isdir(CUDD_DIR):
+        configure_path = os.path.join(CUDD_DIR, "configure")
+        header_path = os.path.join(CUDD_DIR, "cudd", "cudd.h")
+
+        if os.path.isfile(configure_path) and os.path.isfile(header_path):
             print("CUDD already downloaded.")
             return
+
+        if os.path.isdir(CUDD_DIR):
+            print("Incomplete CUDD directory detected. Removing...")
+            shutil.rmtree(CUDD_DIR)
 
         print("Downloading CUDD...")
         archive_path = os.path.join(CURR_DIR, "cudd-3.0.0.tar.gz")
