@@ -3,10 +3,7 @@
 /* BEGIN: Cython Metadata
 {
     "distutils": {
-        "depends": [
-            "/mnt/d/source/ethico/ethics_engine/cudd-3.0.0/cudd/cudd.h",
-            "/mnt/d/source/ethico/ethics_engine/cudd-3.0.0/cudd/cuddInt.h"
-        ],
+        "depends": [],
         "extra_compile_args": [
             "-fPIC",
             "-std=c99",
