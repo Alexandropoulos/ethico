@@ -1,6 +1,5 @@
-from setuptools import setup
-from setuptools.command.install import install
-from distutils.core import Extension
+from setuptools import Extension, setup
+from setuptools.command.build_ext import build_ext
 import tarfile
 import requests
 import subprocess
@@ -13,7 +12,7 @@ try:
     # This will tell Cython to generate annotated html files for every pyx file
     Cython.Compiler.Options.annotate = False
     CYTHON_AVAILABLE = True
-except:
+except ImportError:
     print("Cython not found: Installing without Cython")
     CYTHON_AVAILABLE = False
 
@@ -27,8 +26,8 @@ SOURCE_EXTENSION = ".pyx" if CYTHON_AVAILABLE and USE_CYTHON else ".c"
 # Path to this file's directory
 CURR_DIR = os.path.dirname(os.path.realpath(__file__))
 
-# The path to the directory containing the extension files (.pyx and .c)
-EXT_FILES_PATH = os.path.join(CURR_DIR, "ethics", "extensions")
+# Relative extension source paths for setuptools wheel builds
+EXT_FILES_PATH = os.path.join("ethics", "extensions")
 
 # ====== CUDD ======
 # URL to a CUDD mirror on github
@@ -69,11 +68,10 @@ CUDD_COMPILE_ARGUMENTS = [
 # ====== ======
 
 
-class InstallWrapper(install):
+class BuildExtWrapper(build_ext):
     def run(self):
-        # Before running install, setup CUDD.
         self._setup_cudd()
-        install.run(self)
+        super().run()
 
     def _setup_cudd(self):
         self._download_cudd()
@@ -81,44 +79,42 @@ class InstallWrapper(install):
         self._make_cudd()
 
     def _download_cudd(self):
-        """Download CUDD and extract into the specified directory."""
-
-        print("Downloading CUDD ... ", end="")
-
-        # Don't download again if not necessary
+        """Download and extract CUDD if not already available."""
         if os.path.isdir(CUDD_DIR):
-            print("Already Downloaded -> Done")
+            print("CUDD already downloaded.")
             return
 
-        cudd_zip_path = os.path.join(CURR_DIR, "cudd.zip")
-        response = requests.get(CUDD_URL)
+        print("Downloading CUDD...")
+        archive_path = os.path.join(CURR_DIR, "cudd-3.0.0.tar.gz")
+        response = requests.get(CUDD_URL, timeout=120)
+        response.raise_for_status()
 
-        with open(cudd_zip_path, "wb") as file:
+        with open(archive_path, "wb") as file:
             file.write(response.content)
 
-        # Unzip Cudd
-        with tarfile.open(cudd_zip_path) as tar_file:
-            tar_file.extractall()
+        with tarfile.open(archive_path, "r:gz") as archive:
+            archive.extractall(path=CURR_DIR, filter="data")
 
-        os.remove(cudd_zip_path)
-
-        print("Done")
+        os.remove(archive_path)
 
     def _configure_cudd(self):
-        """Run ./configure and reset the permissions so that make`will` work."""
-        print("Configuring CUDD ... ", end="")
-
-        # Without fPIC, the compiler will complain when building the cython extensions
-        subprocess.run(["./configure", "CFLAGS=-fPIC -std=c99"], cwd=CUDD_DIR)
-
-        # Now give the created makefile execute permissions
-        print("Done")
+        """Configure CUDD before compilation."""
+        print("Configuring CUDD...")
+        subprocess.run(
+            [
+                "./configure",
+                "CFLAGS=-fPIC -std=c99",
+                "--disable-shared",
+                "--enable-static",
+            ],
+            cwd=CUDD_DIR,
+            check=True,
+        )
 
     def _make_cudd(self):
         """Compile CUDD."""
-        print("Making CUDD ... ", end="")
-        subprocess.run(["make", "-j4"], cwd=CUDD_DIR)
-        print("Done")
+        print("Compiling CUDD...")
+        subprocess.run(["make", "-j4"], cwd=CUDD_DIR, check=True)
 
 
 MHS_EXTENSION = Extension(
@@ -184,6 +180,6 @@ setup(
     packages=["ethics.extensions"],
     zip_safe=False,  # Cython documentation recommends this when using cythonize()
     install_requires=["PyYAML", "pyeda"],
-    cmdclass={"install": InstallWrapper},  # Custom pre-install steps
+    cmdclass={"build_ext": BuildExtWrapper},  # Custom native build steps
     ext_modules=EXT_MODULES,
 )

@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "black>=26.10.1",
     "cython>=3.3.1",
+    "ethics",
     "faker>=40.54.0",
     "openai>=3.46.0",
     "pyaml>=26.7.0",
@@ -24,6 +25,9 @@ dependencies = [
 ]
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+ethics = { path = "ethics_engine" }
 
 [dependency-groups]
 dev = [
