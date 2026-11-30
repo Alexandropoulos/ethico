@@ -4,6 +4,7 @@ assets/external/
 .web
 *.db
 ethics_engine/build/
+/ethics_engine/cudd-3.0.0/
 
 #environment variables
 .env
