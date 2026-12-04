@@ -1,19 +1,14 @@
-# Define which rules to enable
-# output-format = "concise"
-
-# Exclude specific files or directories (e.g., migrations or test data)
-exclude = [
-    ".git",
-    ".venv",
+# Exclude directories from linting and formatting.
+extend-exclude = [
+    "ethics_engine",
 ]
 
+# Respect exclusions even when files are explicitly passed to Ruff.
+force-exclude = true
+
 [lint]
-# select = ["B", "C4", "E", "ERA", "F", "FURB", "I", "PERF", "PTH", "RUF", "SIM", "T", "W"]
 ignore = ["RUF012"]
 
-
 [lint.per-file-ignores]
-# Ignore docstring checks in tests
-"tests/**/*.py" = ["D"]
-# Ignore all linter checks for certain scripts
-"ethics_engine/*.py" = ["ALL"]
+# Ignore docstring checks in automated tests.
+"test/**/*.py" = ["D"]
