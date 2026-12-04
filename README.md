@@ -1,51 +1,50 @@
 # THUFIR - A Virtual Ethics Advisor
+
 ## Setup
 
-The application requires GNU/Linux or Windows with WSL (Windows Subsystem for Linux). Python dependencies are managed using [uv](https://docs.astral.sh/uv/).
+The application requires GNU/Linux or Windows with WSL (Windows Subsystem for Linux). Python dependencies are managed using [uv](https://docs.astral.sh/uv/). The following instructions assume Ubuntu or another Debian-based distribution and Python 3.12.
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/ntua-el21040/ethico.git
+   git clone https://github.com/Alexandropoulos/ethico.git
    cd ethico
    ```
 
-2. **Install uv and essential packages** (if not already installed):
+2. **Install uv and essential system packages:**
    ```bash
+   sudo apt update
+   sudo apt install -y curl build-essential python3-dev unzip
    curl -LsSf https://astral.sh/uv/install.sh | sh
-   sudo apt install -y build-essential python3-dev unzip
    ```
+   If `uv` is not available immediately after installation, open a new terminal.
 
 3. **Install project dependencies:**
    ```bash
    uv sync --locked
    ```
-   This creates a virtual environment (`.venv`) and installs the dependencies specified in `pyproject.toml` and `uv.lock`.
+   The HERA ethics engine is included as a local package dependency. When a build is required, uv automatically downloads and compiles CUDD, builds the HERA wheel and installs it into the virtual environment. No manual installation of HERA or activation of the virtual environment is required. The initial installation may take longer because of native compilation and requires internet access.
 
 4. **Configure environment variables:**
    ```bash
    cp .env.example .env
    ```
-   Edit `.env` to provide your OpenAI API key and Supabase configuration.
+   Edit `.env` to provide your OpenAI API key and Supabase configuration, along with any other required variables listed in `.env.example`.
 
-5. **Install the HERA ethics engine:**
-
-   HERA needs to be set up manually after entering the virtual environment:
-   ```bash
-   source .venv/bin/activate
-   cd ethics_engine
-   chmod +x ./cudd-3.0.0/configure
-   python3 setup.py install
-   cd ..
-   deactivate
-   ```
-
-6. **Run the application:**
+5. **Run the application:**
    ```bash
    uv run reflex run
    ```
-
    The application will typically be accessible at `http://localhost:3000`.
 
+## Testing
+
+Run the automated ethics engine test suite from the project root:
+
+```bash
+uv run pytest test/ -v
+```
+
+The tests cover valid and invalid dilemma model validation and evaluation against predefined Kantian and Utilitarian reference verdicts. They do not require external API credentials.
 
 ## System Description
 
