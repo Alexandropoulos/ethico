@@ -10,13 +10,11 @@ class Settings(BaseSettings):
     )
 
 
-class KantianModel(BaseModel):
+class BaseDilemmaModel(BaseModel):
     description: str
     actions: list[str]
     consequences: list[str]
     mechanisms: dict[str, str]
-    patients: list[str]
-    affects: dict[str, list[list[str]]]
 
     @field_validator("actions")
     @classmethod
@@ -59,6 +57,12 @@ class KantianModel(BaseModel):
                     "Each consequence must have a corresponding mechanism key or its negation."
                 )
         return mechanisms
+
+
+class KantianModel(BaseDilemmaModel):
+    patients: list[str]
+    goals: dict[str, list[str]]
+    affects: dict[str, list[list[str]]]
 
     @field_validator("patients")
     @classmethod
@@ -107,54 +111,31 @@ class KantianModel(BaseModel):
                     raise ValueError("Affect valence must be '+' or '-'.")
         return affects
 
+    @field_validator("goals")
+    @classmethod
+    def validate_goals(
+        cls, goals: dict[str, list[str]], info: ValidationInfo
+    ) -> dict[str, list[str]]:
+        if not {"actions", "consequences"}.issubset(info.data):
+            return goals
 
-class UtilitarianModel(BaseModel):
-    description: str
-    actions: list[str]
-    consequences: list[str]
-    mechanisms: dict[str, str]
+        actions = set(info.data["actions"])
+        consequences = set(info.data["consequences"])
+        negations = {f"Not('{c}')" for c in consequences}
+
+        for action, goal_list in goals.items():
+            if action not in actions:
+                raise ValueError(f"Goal key '{action}' must be an action.")
+            for goal in goal_list:
+                if goal not in consequences and goal not in negations:
+                    raise ValueError(
+                        f"Goal '{goal}' must be a consequence or its negation."
+                    )
+        return goals
+
+
+class UtilitarianModel(BaseDilemmaModel):
     utilities: dict[str, int]
-
-    @field_validator("actions")
-    @classmethod
-    def validate_actions(cls, actions: list[str]) -> list[str]:
-        if len(actions) != 2:
-            raise ValueError("'actions' must contain exactly two actions.")
-        if "refrain" not in actions:
-            raise ValueError("'actions' must contain a 'refrain' action.")
-        return actions
-
-    @field_validator("consequences")
-    @classmethod
-    def validate_consequences(cls, consequences: list[str]) -> list[str]:
-        if len(consequences) == 0:
-            raise ValueError("'consequences' must contain at least one consequence.")
-        return consequences
-
-    @field_validator("mechanisms")
-    @classmethod
-    def validate_mechanisms(
-        cls, mechanisms: dict[str, str], info: ValidationInfo
-    ) -> dict[str, str]:
-        if "consequences" not in info.data:
-            return mechanisms
-
-        consequences = info.data["consequences"]
-
-        for key in mechanisms:
-            if key not in consequences and not (
-                key.startswith("Not('") and key.endswith("')")
-            ):
-                raise ValueError(
-                    f"Mechanism key '{key}' must be a consequence or its negation."
-                )
-        for consequence in consequences:
-            negation = f"Not('{consequence}')"
-            if consequence not in mechanisms and negation not in mechanisms:
-                raise ValueError(
-                    "Each consequence must have a corresponding mechanism key or its negation."
-                )
-        return mechanisms
 
     @field_validator("utilities")
     @classmethod
@@ -186,41 +167,5 @@ class UtilitarianModel(BaseModel):
         return utilities
 
 
-class UnifiedModel(KantianModel):
-    description: str
-    actions: list[str]
-    consequences: list[str]
-    mechanisms: dict[str, str]
-    utilities: dict[str, int]
-    goals: dict[str, list[str]]
-    patients: list[str]
-    affects: dict[str, list[list[str]]]
-
-    @field_validator("utilities")
-    @classmethod
-    def validate_utilities(
-        cls, utilities: dict[str, int], info: ValidationInfo
-    ) -> dict[str, int]:
-        if "consequences" not in info.data:
-            return utilities
-
-        consequences = info.data["consequences"]
-        negations = {f"Not('{consequence}')" for consequence in consequences}
-
-        utility_keys = set(utilities.keys())
-
-        for key in utility_keys:
-            if key not in consequences and key not in negations:
-                raise ValueError(
-                    f"Utility key '{key}' must be a consequence or its negation."
-                )
-
-        for consequence in consequences:
-            if (
-                consequence not in utility_keys
-                and f"Not('{consequence}')" not in utility_keys
-            ):
-                raise ValueError(
-                    "Each consequence or its negation must have a corresponding utility key."
-                )
-        return utilities
+class UnifiedModel(KantianModel, UtilitarianModel):
+    pass
