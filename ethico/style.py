@@ -415,12 +415,12 @@ dilemma_detail_panel = {
     "bg": BG,
 }
 dilemma_detail_body = {
-    "spacing": "6",
+    "spacing": "4",
     "align": "stretch",
     "width": "100%",
     "max_width": "65rem",
     "margin_x": "auto",
-    "padding_bottom": "3rem",
+    "padding_bottom": "1.5rem",
 }
 dilemma_detail_header = {
     "width": "100%",
@@ -430,59 +430,44 @@ dilemma_detail_header = {
 }
 dilemma_title = {"size": "7", "weight": "bold", "overflow_wrap": "anywhere"}
 dilemma_open_button = {"variant": "outline", "color_scheme": "gray", "flex_shrink": "0"}
-dilemma_section = {
-    "spacing": "3",
-    "align": "stretch",
-    "width": "100%",
-    "border_top": f"1px solid {BORDER}",
-    "padding_top": "1.25rem",
-}
-dilemma_section_heading = {"size": "4", "weight": "bold"}
 dilemma_description = {
     "size": "3",
-    "line_height": "1.75",
+    "line_height": "1.55",
     "color": TEXT,
     "overflow_wrap": "anywhere",
+    "margin_bottom": "0.5rem",
 }
-dilemma_field = {"spacing": "2", "align": "stretch", "width": "100%"}
-dilemma_field_label = {"size": "2", "weight": "medium", "color": MUTED}
+dilemma_terms_row = {"width": "100%", "align": "start", "spacing": "3"}
+dilemma_inline_label = {
+    "size": "2",
+    "weight": "medium",
+    "color": MUTED,
+    "width": "8rem",
+    "flex_shrink": "0",
+    "padding_top": "0.15rem",
+}
 dilemma_chip = {
     "size": "2",
-    "padding": "0.35rem 0.6rem",
+    "padding": "0.15rem 0.45rem",
     "bg": SURFACE,
     "border_radius": "7px",
     "font_family": "monospace",
-    "overflow_wrap": "anywhere",
-}
-dilemma_map = {
-    "spacing": "0",
-    "width": "100%",
-    "align": "stretch",
-    "border": f"1px solid {BORDER}",
-    "border_radius": RADIUS_SMALL,
-    "overflow": "hidden",
-}
-dilemma_map_row = {
-    "spacing": "1",
-    "width": "100%",
-    "padding": "0.75rem",
-    "align": "stretch",
-    "border_bottom": f"1px solid {BORDER}",
-}
-dilemma_map_key = {
-    "font_family": "monospace",
-    "size": "2",
-    "weight": "medium",
     "color": TEXT,
     "overflow_wrap": "anywhere",
+    "min_width": "0",
+    "max_width": "100%",
 }
-dilemma_map_value = {
-    "font_family": "monospace",
-    "size": "2",
-    "white_space": "pre-wrap",
-    "color": MUTED,
-    "overflow_wrap": "anywhere",
+dilemma_map = {"spacing": "1", "width": "100%", "align": "stretch"}
+dilemma_map_row = {
+    "width": "100%",
+    "min_width": "0",
+    "align": "center",
+    "wrap": "wrap",
+    "gap": "2",
 }
+dilemma_arrow = {"size": "2", "color": TEXT, "weight": "medium"}
+dilemma_valence = {"size": "2", "weight": "medium"}
+dilemma_utility_value = dilemma_chip | {"weight": "medium"}
 dilemma_empty_field = {"color": MUTED, "size": "2"}
 dilemma_placeholder = {"color": MUTED, "size": "3", "padding": "1rem"}
 
