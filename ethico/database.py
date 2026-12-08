@@ -1,17 +1,17 @@
 import os
 
 from dotenv import load_dotenv
-from supabase import Client, create_client
-from supabase.client import ClientOptions
+from supabase import AsyncClient, acreate_client
+from supabase.client import AsyncClientOptions
 
 load_dotenv()
 
 
-def create_supabase_client() -> Client:
-    return create_client(
+async def create_supabase_client() -> AsyncClient:
+    return await acreate_client(
         os.environ["SUPABASE_URL"],
         os.environ["SUPABASE_PUBLISHABLE_KEY"],
-        options=ClientOptions(
+        options=AsyncClientOptions(
             persist_session=False,
             auto_refresh_token=False,
         ),
