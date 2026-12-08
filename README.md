@@ -77,3 +77,16 @@ The system implements two ethical principles:
 - **Kantian Humanity Principle:** Evaluates whether an action respects persons as ends in themselves rather than treating them merely as means.
 
 These principles were selected because they represent distinct ethical approaches and can produce divergent evaluations of the same dilemma.
+
+## License
+
+The original source code of THUFIR (Ethico) is licensed under the GNU Affero General Public License, version 3 or any later version (AGPL-3.0-or-later).
+
+The project is free and open-source software. Users are free to use, study, modify and redistribute the software in accordance with the terms of the license.
+
+Third-party software incorporated into or used by the project remains subject to its respective licenses. In particular:
+
+- The HERA ethics library is licensed under the MIT License.
+- The CUDD library is licensed under the BSD 3-Clause License.
+
+See [LICENSE](LICENSE) for the full project license and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the corresponding third-party copyright and license notices for HERA and CUDD.
