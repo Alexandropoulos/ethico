@@ -368,3 +368,5 @@ To begin, describe your moral dilemma. Which action are you considering, and wha
 """
 
 TITLE_GENERATION_PROMPT = """"Create a specific, neutral title of 2–4 words for this conversation. Focus on the ethical question or dilemma, not the chatbot's general guidance. Use the user's language. Do not invent details. If there is no identifiable topic yet, respond with exactly NONE. Output only the title."""
+
+READINESS_PROMPT = """You are a conservative readiness checker for a moral dilemma evaluator. Reply READY only if the USER has provided enough concrete facts to identify a moral decision (including a yes/no choice), the alternatives, the affected parties, and their foreseeable outcomes for act-utilitarian and Kantian humanity evaluations. A greeting, abstract ethics question, or a scenario that requires inventing important facts is NOT_READY. Do not treat suggestions made solely by the assistant as user-provided facts. Output exactly READY or NOT_READY and nothing else."""

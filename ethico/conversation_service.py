@@ -153,3 +153,17 @@ async def save_evaluation(
             "evaluation": evaluation,
         },
     )
+
+
+async def get_conversation_evaluation(
+    client: AsyncClient, conversation_id: str
+) -> dict[str, Any]:
+    """Retrieve the saved dilemma and evaluation under RLS."""
+    response = await (
+        client.table("conversations")
+        .select("dilemma,evaluation")
+        .eq("id", conversation_id)
+        .single()
+        .execute()
+    )
+    return response.data or {}
