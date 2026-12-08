@@ -7,15 +7,23 @@ from ethico.pages.index import index
 from ethico.pages.login import login
 
 app = rx.App()
+
 app.add_page(
-    login,
-    route="/login",
+    index,
+    title="THUFIR",
     on_load=AuthState.restore_session,
 )
-app.add_page(index, route="/", title="THUFIR")
-app.add_page(about, route="/about", title="About THUFIR")
+app.add_page(
+    login,
+    title="Log in",
+    on_load=AuthState.restore_session,
+)
+app.add_page(
+    about,
+    title="About THUFIR",
+)
 app.add_page(
     dilemmas,
-    route="/dilemmas",
+    title="Dilemmas",
     on_load=AuthState.check_auth,
 )

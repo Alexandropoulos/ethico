@@ -1,11 +1,13 @@
 import json
-import logging
 
+import httpx
 import reflex as rx
+from reflex.event import EventSpec
+from supabase import AsyncClient
+from supabase_auth.errors import AuthApiError, AuthError, AuthSessionMissingError
+from supabase_auth.types import Session, User
 
 from .database import create_supabase_client
-
-logger = logging.getLogger(__name__)
 
 
 class AuthState(rx.State):
@@ -29,18 +31,18 @@ class AuthState(rx.State):
         return bool(self.user_id and self.stored_session)
 
     @rx.event
-    def set_email(self, value: str):
+    def set_email(self, value: str) -> None:
         self.email = value
 
     @rx.event
-    def set_password(self, value: str):
+    def set_password(self, value: str) -> None:
         self.password = value
 
     # --------------------------
     # Internal helper methods
     # --------------------------
 
-    def _save_session(self, session):
+    def _save_session(self, session: Session, user: User | None = None) -> None:
         """Save the latest Supabase session credentials."""
         self.stored_session = json.dumps(
             {
@@ -49,15 +51,30 @@ class AuthState(rx.State):
             }
         )
 
-        self.user_id = str(session.user.id)
-        self.user_email = session.user.email or ""
+        identity = user if user is not None else session.user
+        self.user_id = str(identity.id)
+        self.user_email = identity.email or ""
 
-    def _clear_session(self):
+    def _clear_session(self) -> None:
         self.stored_session = ""
         self.user_id = ""
         self.user_email = ""
 
-    def _authenticated_client(self):
+    def _parse_session(self, stored_session: str) -> dict[str, str]:
+        try:
+            tokens = json.loads(stored_session)
+        except json.JSONDecodeError as exc:
+            raise PermissionError("Malformed session credentials.") from exc
+
+        if not isinstance(tokens, dict) or not all(
+            isinstance(tokens.get(key), str) and tokens[key]
+            for key in ("access_token", "refresh_token")
+        ):
+            raise PermissionError("Missing session credentials.")
+
+        return tokens
+
+    async def _authenticated_client(self) -> AsyncClient:
         """
         Create a client authenticated as the current user.
 
@@ -67,11 +84,11 @@ class AuthState(rx.State):
         if not self.stored_session:
             raise PermissionError("Authentication required.")
 
-        tokens = json.loads(self.stored_session)
+        tokens = self._parse_session(self.stored_session)
 
-        client = create_supabase_client()
+        client = await create_supabase_client()
 
-        response = client.auth.set_session(
+        response = await client.auth.set_session(
             tokens["access_token"],
             tokens["refresh_token"],
         )
@@ -80,38 +97,56 @@ class AuthState(rx.State):
             raise PermissionError("Invalid session.")
 
         # Retrieve verified identity from Supabase.
-        user = client.auth.get_user().user
+        user_response = await client.auth.get_user()
+        user = user_response.user if user_response else None
 
         if not user:
             raise PermissionError("User verification failed.")
 
         # Save rotated tokens, if Supabase refreshed them.
-        self._save_session(response.session)
-
-        self.user_id = str(user.id)
-        self.user_email = user.email or ""
+        self._save_session(response.session, user)
 
         return client
 
-    def _restore_session(self) -> bool:
+    async def _restore_session(self) -> bool:
+        self.auth_checked = False
+        self.auth_error = ""
+        previous_user = self.user_id
         self.user_id = ""
         self.user_email = ""
-
-        if not self.stored_session:
-            return False
+        authenticated = False
 
         try:
-            self._authenticated_client()
-            return True
+            if self.stored_session:
+                await self._authenticated_client()
+                authenticated = True
+        except (PermissionError, AuthSessionMissingError):
+            self._clear_session()
+            self.auth_error = "Your session is invalid. Please log in again."
+        except AuthApiError as exc:
+            if exc.code in {
+                "bad_jwt",
+                "session_not_found",
+                "session_expired",
+                "refresh_token_not_found",
+                "refresh_token_already_used",
+                "user_not_found",
+                "user_banned",
+            }:
+                self._clear_session()
+                self.auth_error = "Your session is invalid. Please log in again."
+            else:
+                self.auth_error = "Could not verify your session. Please try again."
+        except (AuthError, httpx.RequestError):
+            self.auth_error = "Could not verify your session. Please try again."
+        finally:
+            if previous_user != self.user_id:
+                await self._reset_chat_state()
+            self.auth_checked = True
 
-        except Exception:
-            logger.warning(
-                "Could not restore Supabase session",
-                exc_info=True,
-            )
-            return False
+        return authenticated
 
-    async def _reset_chat_state(self):
+    async def _reset_chat_state(self) -> None:
         """Never carry an in-memory chat across sign-in or sign-out."""
         from .state import State  # Local import avoids circular imports.
 
@@ -123,14 +158,14 @@ class AuthState(rx.State):
     # --------------------------
 
     @rx.event
-    async def sign_up(self):
+    async def sign_up(self) -> EventSpec | None:
         self.auth_error = ""
         self.auth_loading = True
 
         try:
-            client = create_supabase_client()
+            client = await create_supabase_client()
 
-            response = client.auth.sign_up(
+            response = await client.auth.sign_up(
                 {
                     "email": self.email,
                     "password": self.password,
@@ -147,23 +182,24 @@ class AuthState(rx.State):
                 "Registration submitted. Check your email to confirm your account."
             )
 
-        except Exception:
-            logger.exception("Registration failed")
+        except AuthApiError:
             self.auth_error = "Registration failed."
+        except (AuthError, httpx.RequestError):
+            self.auth_error = "Could not complete registration. Please try again."
 
         finally:
             self.password = ""
             self.auth_loading = False
 
     @rx.event
-    async def sign_in(self):
+    async def sign_in(self) -> EventSpec | None:
         self.auth_error = ""
         self.auth_loading = True
 
         try:
-            client = create_supabase_client()
+            client = await create_supabase_client()
 
-            response = client.auth.sign_in_with_password(
+            response = await client.auth.sign_in_with_password(
                 {
                     "email": self.email,
                     "password": self.password,
@@ -177,45 +213,34 @@ class AuthState(rx.State):
             await self._reset_chat_state()
             self._save_session(response.session)
             self.auth_checked = True
-            self.password = ""
 
             return rx.redirect("/")
 
-        except Exception:
-            logger.exception("Login failed")
+        except AuthApiError:
             self.auth_error = "Invalid credentials or login failed."
+        except (AuthError, httpx.RequestError):
+            self.auth_error = "Could not complete login. Please try again."
 
         finally:
+            self.password = ""
             self.auth_loading = False
 
     @rx.event
-    async def restore_session(self):
+    async def restore_session(self) -> None:
         """Restore authentication when a public page loads."""
-        self.auth_checked = False
-        previous_user = self.user_id
-        self._restore_session()
-        if previous_user != self.user_id:
-            await self._reset_chat_state()
-        self.auth_checked = True
+        await self._restore_session()
 
     @rx.event
-    async def check_auth(self):
-        """Protect a page using Supabase authentication."""
-        self.auth_checked = False
-        previous_user = self.user_id
-        authenticated = self._restore_session()
-        if previous_user != self.user_id:
-            await self._reset_chat_state()
-        self.auth_checked = True
-
-        if not authenticated:
+    async def check_auth(self) -> EventSpec | None:
+        """Restore authentication or redirect to login."""
+        if not await self._restore_session():
             return rx.redirect("/login")
 
     @rx.event
-    async def sign_out(self):
+    async def sign_out(self) -> EventSpec:
+        self.auth_error = ""
         saved_session = self.stored_session
 
-        # Immediately clear chat and authentication state.
         await self._reset_chat_state()
         self._clear_session()
         self.password = ""
@@ -223,20 +248,19 @@ class AuthState(rx.State):
 
         try:
             if saved_session:
-                tokens = json.loads(saved_session)
-                client = create_supabase_client()
+                tokens = self._parse_session(saved_session)
+                client = await create_supabase_client()
 
-                client.auth.set_session(
+                await client.auth.set_session(
                     tokens["access_token"],
                     tokens["refresh_token"],
                 )
 
-                client.auth.sign_out(options={"scope": "local"})
+                await client.auth.sign_out(options={"scope": "local"})
 
-        except Exception:
-            logger.warning(
-                "Supabase logout request failed",
-                exc_info=True,
+        except (PermissionError, AuthError, httpx.RequestError):
+            self.auth_error = (
+                "Signed out locally, but server logout could not be confirmed."
             )
 
         return rx.redirect("/login")

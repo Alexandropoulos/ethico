@@ -1,47 +1,44 @@
 import asyncio
 import json
-import logging
 import os
-import tempfile
-from pathlib import Path
+from contextlib import aclosing
+from typing import Any
 
+import httpx
 import reflex as rx
 from dotenv import load_dotenv
 from openai import APIError, AsyncOpenAI
+from postgrest.exceptions import APIError as DatabaseAPIError
+from supabase import AsyncClient
+from supabase_auth.errors import AuthError
 
 from ethico.auth_state import AuthState
 from ethico.constants import (
     EXPLAIN_PROMPT,
-    OPENAI_TOOLS,
-    SYSTEM_PROMPT,
-    TITLE_GENERATION_PROMPT,
+    INSUFFICIENT_CONTEXT_REPLY,
+    REPEAT_EVALUATION_REPLY,
 )
 from ethico.conversation_service import (
     AlreadyEvaluatedError,
-    conversation_has_evaluation,
     create_conversation,
+    get_conversation_evaluation,
     list_conversations,
     list_messages,
+    save_dilemma,
     save_evaluation,
     save_message,
-    save_situation,
     set_conversation_title,
 )
-from ethico.evaluator import evaluate_dilemma
-from ethico.validator import UnifiedModel
+from ethico.evaluator import evaluate_dilemma_model
+from ethico.llm_service import (
+    create_followup_message_list,
+    create_message_list,
+    extract_dilemma,
+    generate_conversation_title,
+    has_adequate_context,
+    stream_answer,
+)
 
-MODEL = "gpt-4o-mini"
-REPEAT_EVALUATION_REPLY = (
-    "I can't evaluate this conversation a second time. Each conversation "
-    "supports one evaluation, but we can continue discussing the existing "
-    "evaluation. To evaluate a different dilemma, start a new conversation."
-)
-INSUFFICIENT_CONTEXT_REPLY = (
-    "I don't have enough information to evaluate this dilemma yet. "
-    "Please describe the decision, the available options, who is affected, "
-    "and their likely consequences. Then we can proceed with the evaluation."
-)
-logger = logging.getLogger(__name__)
 load_dotenv()
 
 
@@ -85,14 +82,12 @@ class State(rx.State):
         """Refresh the sidebar from the current user's conversations."""
         auth = await self.get_state(AuthState)
         try:
-            client = auth._authenticated_client()
-            user_id = auth.user_id
+            client = await auth._authenticated_client()
             generation = self.chat_generation
-            rows = await asyncio.to_thread(list_conversations, client, user_id)
+            rows = await list_conversations(client)
             if self.chat_generation == generation:
                 self.conversations = rows
-        except Exception:
-            logger.exception("Could not load conversations")
+        except (PermissionError, AuthError, httpx.RequestError, DatabaseAPIError):
             self.error = "Could not load your conversations."
 
     @rx.event
@@ -105,27 +100,19 @@ class State(rx.State):
 
         auth = await self.get_state(AuthState)
         try:
-            client = auth._authenticated_client()
-            user_id = auth.user_id
+            client = await auth._authenticated_client()
             generation = self.chat_generation
-            rows = await asyncio.to_thread(
-                list_messages, client, user_id, conversation_id
-            )
-            # The saved dilemma belongs to the conversation, not its messages.
-            record = await asyncio.to_thread(
-                lambda: (
-                    client.table("conversations")
-                    .select("dilemma,evaluation")
-                    .eq("id", conversation_id)
-                    .eq("user_id", user_id)
-                    .single()
-                    .execute()
-                )
-            )
+            rows = await list_messages(client, conversation_id)
+            saved = await get_conversation_evaluation(client, conversation_id)
             if self.chat_generation != generation:
                 return
-        except Exception:
-            logger.exception("Could not open conversation")
+        except (
+            PermissionError,
+            AuthError,
+            httpx.RequestError,
+            DatabaseAPIError,
+            ValueError,
+        ):
             self.error = "Could not open this conversation."
             return
 
@@ -139,7 +126,6 @@ class State(rx.State):
                 history[-1] = (question, answer + content)
 
         self.chat_history = history
-        saved = record.data or {}
         self.evaluated = saved.get("evaluation") is not None
         dilemma = saved.get("dilemma") if self.evaluated else None
         self.dilemma_json = (
@@ -171,7 +157,7 @@ class State(rx.State):
 
     async def _reply_to_evaluation_request(
         self,
-        client,
+        client: AsyncClient,
         conversation_id: str,
         question: str,
         generation: int,
@@ -195,15 +181,89 @@ class State(rx.State):
         if conversation_id:
             try:
                 if not user_saved:
-                    await asyncio.to_thread(
-                        save_message, client, conversation_id, "user", question
-                    )
-                await asyncio.to_thread(
-                    save_message, client, conversation_id, "assistant", reply
-                )
-            except Exception:
-                # A persistence failure must not prevent the explanatory reply.
-                logger.exception("Could not save evaluation-request response")
+                    await save_message(client, conversation_id, "user", question)
+                await save_message(client, conversation_id, "assistant", reply)
+            except (DatabaseAPIError, httpx.RequestError, RuntimeError):
+                async with self:
+                    if self.chat_generation == generation:
+                        self.error = "Could not save the evaluation-request response."
+
+    async def _evaluation_refusal(
+        self,
+        api_key: str | None,
+        history: list[tuple[str, str]],
+        already_evaluated: bool,
+    ) -> str | None:
+        if already_evaluated:
+            return REPEAT_EVALUATION_REPLY
+        if not any(user.strip() and reply.strip() for user, reply in history):
+            return INSUFFICIENT_CONTEXT_REPLY
+        async with AsyncOpenAI(api_key=api_key) as checker:
+            if not await has_adequate_context(checker, history):
+                return INSUFFICIENT_CONTEXT_REPLY
+        return None
+
+    async def _evaluate_dilemma(
+        self,
+        openai: AsyncOpenAI,
+        client: AsyncClient,
+        conversation_id: str,
+        messages: list[dict[str, str]],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        dilemma = await extract_dilemma(openai, messages)
+        await save_dilemma(client, conversation_id, dilemma)
+        evaluation = await asyncio.to_thread(evaluate_dilemma_model, dilemma)
+        await save_evaluation(client, conversation_id, evaluation)
+        return dilemma, evaluation
+
+    async def _name_conversation(
+        self,
+        client: AsyncClient,
+        conversation_id: str,
+        generation: int,
+        question: str,
+        messages: list[dict[str, str]],
+        api_key: str | None,
+    ) -> None:
+        async with self:
+            needs_title = self.chat_generation == generation and any(
+                c["id"] == conversation_id and c["title"] == "New conversation"
+                for c in self.conversations
+            )
+        if not needs_title or question.lower().strip(" !?.") in {
+            "hi",
+            "hello",
+            "hey",
+            "thanks",
+            "thank you",
+            "γεια",
+            "γειά",
+        }:
+            return
+        try:
+            async with AsyncOpenAI(
+                api_key=api_key, timeout=8.0, max_retries=0
+            ) as title_client:
+                title = await generate_conversation_title(title_client, messages)
+            if not title:
+                return
+            async with self:
+                if self.chat_generation != generation:
+                    return
+            await set_conversation_title(client, conversation_id, title)
+            async with self:
+                if self.chat_generation == generation:
+                    self.conversations = [
+                        {**c, "title": title}
+                        if c["id"] == conversation_id
+                        and c["title"] == "New conversation"
+                        else c
+                        for c in self.conversations
+                    ]
+        except (APIError, DatabaseAPIError, httpx.RequestError, RuntimeError):
+            async with self:
+                if self.chat_generation == generation:
+                    self.error = "The reply was saved, but the conversation title could not be updated."
 
     @rx.event(background=True)
     async def answer(self):
@@ -214,10 +274,9 @@ class State(rx.State):
 
             auth = await self.get_state(AuthState)
             try:
-                supabase = auth._authenticated_client()
+                supabase = await auth._authenticated_client()
                 user_id = auth.user_id
-            except Exception:
-                logger.warning("Rejected unauthenticated chat event", exc_info=True)
+            except (PermissionError, AuthError, httpx.RequestError):
                 self.error = "Please log in before using the chat."
                 return
 
@@ -228,12 +287,13 @@ class State(rx.State):
                 self.error = "Set OPENAI_API_KEY and restart the app."
                 return
 
-            prior_history = list(self.chat_history) if is_evaluation else []
+            prior_history = list(self.chat_history)
             self.processing = True
             self.error = ""
             self.question = ""
             self.chat_history.append((question, ""))
-            messages = self._create_message_list()
+            history = list(self.chat_history)
+            messages = create_message_list(history)
             conversation_id = self.conversation_id
             generation = self.chat_generation
         yield
@@ -243,43 +303,46 @@ class State(rx.State):
         answer_parts: list[str] = []
 
         try:
-            if is_evaluation:
-                # Recheck the database in case this chat was evaluated in another tab.
-                if already_evaluated or (
-                    conversation_id
-                    and await asyncio.to_thread(
-                        conversation_has_evaluation, supabase, user_id, conversation_id
-                    )
-                ):
-                    await self._reply_to_evaluation_request(
-                        supabase,
-                        conversation_id,
-                        question,
-                        generation,
-                        REPEAT_EVALUATION_REPLY,
-                        evaluated=True,
-                    )
-                    return
+            # Read the stored evaluation even for ordinary follow-up questions.
+            saved = (
+                await get_conversation_evaluation(supabase, conversation_id)
+                if conversation_id
+                else {}
+            )
+            has_evaluation = saved.get("evaluation") is not None
+            if has_evaluation:
+                async with self:
+                    if self.chat_generation != generation:
+                        return
+                    self.evaluated = True
+                    dilemma = saved.get("dilemma")
+                    if dilemma is not None:
+                        self.dilemma_json = json.dumps(
+                            dilemma, indent=2, ensure_ascii=False
+                        )
 
-                # Avoid a model call when no completed exchange exists yet.
-                ready = False
-                if any(user.strip() and reply.strip() for user, reply in prior_history):
-                    # The judge sees only the actual chat, never the testing/system prompt.
-                    async with AsyncOpenAI(api_key=api_key) as checker:
-                        ready = await self._has_adequate_context(checker, prior_history)
-                if not ready:
+            if is_evaluation:
+                refusal = await self._evaluation_refusal(
+                    api_key, prior_history, already_evaluated or has_evaluation
+                )
+                if refusal:
                     await self._reply_to_evaluation_request(
                         supabase,
                         conversation_id,
                         question,
                         generation,
-                        INSUFFICIENT_CONTEXT_REPLY,
+                        refusal,
+                        evaluated=already_evaluated or has_evaluation,
                     )
                     return
+            elif has_evaluation:
+                messages = create_followup_message_list(
+                    history, saved.get("dilemma"), saved["evaluation"]
+                )
 
             if not conversation_id:
-                conversation_id = await asyncio.to_thread(
-                    create_conversation, supabase, user_id, "New conversation"
+                conversation_id = await create_conversation(
+                    supabase, user_id, "New conversation"
                 )
                 async with self:
                     if self.chat_generation != generation:
@@ -298,71 +361,33 @@ class State(rx.State):
                 if self.chat_generation != generation:
                     return
 
-            await asyncio.to_thread(
-                save_message, supabase, conversation_id, "user", question
-            )
+            await save_message(supabase, conversation_id, "user", question)
             user_saved = True
 
             async with AsyncOpenAI(api_key=api_key) as openai:
                 if is_evaluation:
-                    situation_path = await self._extract_dilemma(openai, messages)
-                    evaluation_path = Path(situation_path).parent / "evaluation.json"
-
-                    situation_json = await asyncio.to_thread(
-                        Path(situation_path).read_text, encoding="utf-8"
+                    dilemma, evaluation = await self._evaluate_dilemma(
+                        openai, supabase, conversation_id, messages
                     )
-                    situation = json.loads(situation_json)
-
-                    await asyncio.to_thread(
-                        save_situation, supabase, conversation_id, situation
-                    )
-
-                    await asyncio.to_thread(
-                        evaluate_dilemma,
-                        situation_path,
-                        str(evaluation_path),
-                    )
-                    evaluation = json.loads(
-                        await asyncio.to_thread(
-                            evaluation_path.read_text, encoding="utf-8"
-                        )
-                    )
-
-                    await asyncio.to_thread(
-                        save_evaluation, supabase, conversation_id, evaluation
-                    )
+                    dilemma_json = json.dumps(dilemma, indent=2, ensure_ascii=False)
 
                     async with self:
                         if self.chat_generation != generation:
                             return
-                        self.dilemma_json = situation_json
+                        self.dilemma_json = dilemma_json
                         self.dilemma_panel_open = True
                         self.evaluated = True
-                    messages.append(
-                        {
-                            "role": "system",
-                            "content": EXPLAIN_PROMPT.format(
-                                evaluation=json.dumps(evaluation, indent=2)
-                            ),
-                        }
-                    )
+                    messages[0] = {
+                        "role": "system",
+                        "content": EXPLAIN_PROMPT.format(
+                            evaluation=json.dumps(evaluation, indent=2)
+                        ),
+                    }
 
-                stream = await openai.chat.completions.create(
-                    model=MODEL,
-                    messages=messages,
-                    stream=True,
-                )
-                async with stream:
-                    async for chunk in stream:
-                        if not chunk.choices:
-                            continue
-                        delta = chunk.choices[0].delta.content
-                        if not delta:
-                            continue
-
+                async with aclosing(stream_answer(openai, messages)) as stream:
+                    async for delta in stream:
                         async with self:
                             if self.chat_generation != generation:
-                                # User logged out or started a new chat.
                                 return
                             previous = self.chat_history[-1][1]
                             self.chat_history[-1] = (question, previous + delta)
@@ -374,68 +399,23 @@ class State(rx.State):
                     return
 
             if answer_parts:
-                await asyncio.to_thread(
-                    save_message,
-                    supabase,
-                    conversation_id,
-                    "assistant",
-                    "".join(answer_parts),
+                await save_message(
+                    supabase, conversation_id, "assistant", "".join(answer_parts)
                 )
                 assistant_saved = True
 
-                # Title only conversations that have not yet been named.
-                # A generic opener should not become a misleading title.
-                async with self:
-                    needs_title = self.chat_generation == generation and any(
-                        c["id"] == conversation_id and c["title"] == "New conversation"
-                        for c in self.conversations
-                    )
-
-                if needs_title and question.lower().strip(" !?.") not in {
-                    "hi",
-                    "hello",
-                    "hey",
-                    "thanks",
-                    "thank you",
-                    "γεια",
-                    "γειά",
-                }:
-                    try:
-                        title_messages = [
-                            *messages,
-                            {"role": "assistant", "content": "".join(answer_parts)},
-                        ]
-                        async with AsyncOpenAI(
-                            api_key=api_key, timeout=8.0, max_retries=0
-                        ) as title_client:
-                            title = await self._generate_conversation_title(
-                                title_client, title_messages
-                            )
-                        if title:
-                            await asyncio.to_thread(
-                                set_conversation_title,
-                                supabase,
-                                user_id,
-                                conversation_id,
-                                title,
-                            )
-                            async with self:
-                                if self.chat_generation == generation:
-                                    self.conversations = [
-                                        (
-                                            {**c, "title": title}
-                                            if c["id"] == conversation_id
-                                            and c["title"] == "New conversation"
-                                            else c
-                                        )
-                                        for c in self.conversations
-                                    ]
-                            yield
-                    except Exception:
-                        # Naming is optional; it must never fail the chat reply.
-                        logger.exception(
-                            "Could not generate or save conversation title"
-                        )
+                await self._name_conversation(
+                    supabase,
+                    conversation_id,
+                    generation,
+                    question,
+                    [
+                        *messages,
+                        {"role": "assistant", "content": "".join(answer_parts)},
+                    ],
+                    api_key,
+                )
+                yield
 
         except AlreadyEvaluatedError:
             # Another tab may have completed the evaluation after our initial check.
@@ -449,7 +429,6 @@ class State(rx.State):
                 user_saved=user_saved,
             )
         except APIError:
-            logger.exception("OpenAI request failed")
             async with self:
                 if self.chat_generation == generation:
                     self.error = (
@@ -458,132 +437,43 @@ class State(rx.State):
                     if not user_saved:
                         self.chat_history.pop()
                         self.question = question
-        except Exception:
-            logger.exception("Chat processing or persistence failed")
+        except (
+            DatabaseAPIError,
+            httpx.RequestError,
+            OSError,
+            ValueError,
+            RuntimeError,
+        ):
             async with self:
                 if self.chat_generation == generation:
                     self.error = (
-                        "Could not process or save this message. Check the server logs."
+                        "Could not process or save this message. Please try again."
                     )
                     if not user_saved:
                         self.chat_history.pop()
                         self.question = question
         finally:
-            if user_saved and answer_parts and not assistant_saved:
+            try:
+                if user_saved and answer_parts and not assistant_saved:
+                    async with self:
+                        same_chat = self.chat_generation == generation
+                    if same_chat:
+                        try:
+                            await save_message(
+                                supabase,
+                                conversation_id,
+                                "assistant",
+                                "".join(answer_parts),
+                            )
+                        except (DatabaseAPIError, httpx.RequestError, RuntimeError):
+                            async with self:
+                                if self.chat_generation == generation:
+                                    self.error = (
+                                        "Could not save the partial assistant reply."
+                                    )
+
+            finally:
                 async with self:
-                    same_chat = self.chat_generation == generation
-                if same_chat:
-                    try:
-                        await asyncio.to_thread(
-                            save_message,
-                            supabase,
-                            conversation_id,
-                            "assistant",
-                            "".join(answer_parts),
-                        )
-                    except Exception:
-                        logger.exception("Could not save partial assistant reply")
-
-            async with self:
-                if self.chat_generation == generation:
-                    self.processing = False
-            yield
-
-    async def _has_adequate_context(
-        self, client: AsyncOpenAI, history: list[tuple[str, str]]
-    ) -> bool:
-        """Check whether user-provided facts are sufficient for ethical evaluation."""
-        transcript = "\n".join(
-            f"User: {user[:1200]}\nAssistant: {reply[:600]}" for user, reply in history
-        )[-9000:]
-        response = await client.chat.completions.create(
-            model=MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are a conservative readiness checker for a moral dilemma evaluator. "
-                        "Reply READY only if the USER has provided enough concrete facts "
-                        "to identify a moral decision (including a yes/no choice), "
-                        "the alternatives, the affected parties, and their foreseeable "
-                        "outcomes for act-utilitarian and Kantian humanity evaluations. "
-                        "A greeting, abstract ethics question, or a scenario that requires "
-                        "inventing important facts is NOT_READY. Do not treat suggestions "
-                        "made solely by the assistant as user-provided facts. "
-                        "Output exactly READY or NOT_READY and nothing else."
-                    ),
-                },
-                {"role": "user", "content": transcript},
-            ],
-            temperature=0,
-            max_completion_tokens=8,
-        )
-        return (response.choices[0].message.content or "").strip() == "READY"
-
-    async def _generate_conversation_title(
-        self, client: AsyncOpenAI, messages: list[dict[str, str]]
-    ) -> str:
-        """Summarize the first meaningful exchange into a sidebar title."""
-        transcript = "\n".join(
-            f"{m['role']}: {m['content'][:500]}"
-            for m in messages
-            if m["role"] in {"user", "assistant"}
-        )[-2500:]
-        response = await client.chat.completions.create(
-            model=MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (TITLE_GENERATION_PROMPT),
-                },
-                {"role": "user", "content": transcript},
-            ],
-            temperature=0.2,
-            max_completion_tokens=32,
-        )
-        title = (response.choices[0].message.content or "").split("\n", 1)[0]
-        title = title.strip().strip("\"'`").strip()
-        if not title or title.upper() == "NONE":
-            return ""
-        if len(title) > 60:
-            title = title[:60].rsplit(" ", 1)[0] or title[:60]
-        return title
-
-    def _create_message_list(self) -> list[dict[str, str]]:
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-        for previous_question, previous_answer in self.chat_history:
-            messages.append({"role": "user", "content": previous_question})
-            if previous_answer:
-                messages.append({"role": "assistant", "content": previous_answer})
-        return messages
-
-    async def _extract_dilemma(self, client: AsyncOpenAI, messages: list[dict]) -> str:
-        tool = next(
-            t for t in OPENAI_TOOLS if t["function"]["name"] == "extract_dilemma"
-        )
-
-        response = await client.chat.completions.create(
-            model=MODEL,
-            messages=messages,
-            tools=[tool],
-            tool_choice={
-                "type": "function",
-                "function": {"name": "extract_dilemma"},
-            },
-        )
-
-        tool_calls = response.choices[0].message.tool_calls
-        if not tool_calls:
-            raise ValueError("Failed to extract dilemma.")
-
-        extracted_model = json.loads(tool_calls[0].function.arguments)
-        UnifiedModel.model_validate(extracted_model)
-
-        directory = await asyncio.to_thread(tempfile.mkdtemp, prefix="thufir_")
-        situation_path = Path(directory) / "situation.json"
-        await asyncio.to_thread(
-            situation_path.write_text,
-            json.dumps(extracted_model, indent=2),
-            encoding="utf-8",
-        )
-        return str(situation_path)
+                    if self.chat_generation == generation:
+                        self.processing = False
+                yield

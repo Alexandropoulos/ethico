@@ -1,16 +1,17 @@
-import asyncio
 import json
-import logging
 from datetime import datetime
 from typing import Any
 
+import httpx
 import reflex as rx
+from postgrest.exceptions import APIError as DatabaseAPIError
+from supabase_auth.errors import AuthError
 
 from ethico import style
 from ethico.auth_state import AuthState
 from ethico.components import sidebar
+from ethico.state import State
 
-logger = logging.getLogger(__name__)
 PAGE_SIZE = 500
 
 
@@ -152,35 +153,29 @@ class DilemmasState(rx.State):
 
         try:
             auth = await self.get_state(AuthState)
-            client = auth._authenticated_client()
-            user_id = (
-                auth.user_id
-            )  # Verified against Supabase by _authenticated_client.
+            client = await auth._authenticated_client()
+            user_id = auth.user_id
 
-            # Fetch all qualifying conversations, not just Supabase's first page.
-            # We never select the `evaluation` JSON itself: it is only a filter.
-            def fetch_rows():
-                result = []
-                offset = 0
-                while True:
-                    response = (
-                        client.table("conversations")
-                        .select("id,title,created_at,dilemma")
-                        .eq("user_id", user_id)
-                        .not_.is_("dilemma", "null")
-                        .not_.is_("evaluation", "null")
-                        .order("created_at", desc=True)
-                        .range(offset, offset + PAGE_SIZE - 1)
-                        .execute()
-                    )
-                    batch = response.data or []
-                    result.extend(batch)
-                    if len(batch) < PAGE_SIZE:
-                        break
-                    offset += PAGE_SIZE
-                return result
+            # Fetch all evaluated dilemmas visible under RLS, using pagination.
+            # The evaluation JSON is used only as a filter, not selected.
+            rows = []
+            offset = 0
+            while True:
+                response = await (
+                    client.table("conversations")
+                    .select("id,title,created_at,dilemma")
+                    .not_.is_("dilemma", "null")
+                    .not_.is_("evaluation", "null")
+                    .order("created_at", desc=True)
+                    .range(offset, offset + PAGE_SIZE - 1)
+                    .execute()
+                )
+                batch = response.data or []
+                rows.extend(batch)
+                if len(batch) < PAGE_SIZE:
+                    break
+                offset += PAGE_SIZE
 
-            rows = await asyncio.to_thread(fetch_rows)
             previews = []
             formulations = {}
             for row in rows:
@@ -215,16 +210,10 @@ class DilemmasState(rx.State):
             self.error = "You must sign in to view your dilemmas."
             yield rx.redirect("/login")
             return
-        except Exception:
-            logger.exception("Failed to load saved dilemmas")
+        except (AuthError, httpx.RequestError, DatabaseAPIError):
             self.error = "Could not load dilemmas. Please try again."
         finally:
             self.loading = False
-
-    @rx.event
-    def open_conversation(self):
-        # Navigation intentionally not implemented yet.
-        return rx.toast.info("Restoring conversations is not implemented yet.")
 
 
 def _list_item(item: rx.Var[dict[str, str]]) -> rx.Component:
@@ -394,7 +383,8 @@ def _details() -> rx.Component:
             rx.button(
                 rx.icon("message-circle", size=17),
                 "Go to conversation",
-                on_click=DilemmasState.open_conversation,
+                on_click=State.open_conversation(DilemmasState.selected_id),
+                disabled=State.processing,
                 **style.dilemma_open_button,
             ),
             **style.dilemma_detail_header,
