@@ -4,30 +4,28 @@ from ethics.cam.principles import KantianHumanityPrinciple, UtilitarianPrinciple
 from ethics.cam.semantics import CausalModel
 
 
-def evaluate_dilemma(situation_path: str, evaluation_path: str):
-    """
-    Reads a dilemma from the specified situation path and evaluates it using the Kantian Humanity Principle
-    and the Utilitarian Principle. The results are saved to the specified evaluation path.
-    The dilemma is always assumed to be valid.
-    """
-    with open(situation_path, "r") as f:
-        model = json.load(f)
+def evaluate_dilemma(dilemma_path: str, evaluation_path: str) -> None:
+    """Evaluate a validated dilemma and save the results to a JSON file."""
+    with open(dilemma_path, "r", encoding="utf-8") as f:
+        dilemma = json.load(f)
 
-    action = next(a for a in model["actions"] if a != "refrain")
+    action = next(a for a in dilemma["actions"] if a != "refrain")
     action_world = {action: 1, "refrain": 0}
     inaction_world = {action: 0, "refrain": 1}
 
-    action_situation = CausalModel(situation_path, action_world)
-    inaction_situation = CausalModel(situation_path, inaction_world)
-    action_situation.alternatives.append(inaction_situation)
-    inaction_situation.alternatives.append(action_situation)
+    action_model = CausalModel(dilemma_path, action_world)
+    inaction_model = CausalModel(dilemma_path, inaction_world)
 
-    result1 = action_situation.explain(KantianHumanityPrinciple)
-    result2 = action_situation.explain(UtilitarianPrinciple)
+    action_model.alternatives.append(inaction_model)
+    inaction_model.alternatives.append(action_model)
+
+    kantian_result = action_model.explain(KantianHumanityPrinciple)
+    utilitarian_result = action_model.explain(UtilitarianPrinciple)
+
     result = {
         "action": action,
-        "kantian_humanity_principle": result1,
-        "utilitarian_principle": result2,
+        "kantian_humanity_principle": kantian_result,
+        "utilitarian_principle": utilitarian_result,
     }
 
     with open(evaluation_path, "w", encoding="utf-8") as f:
