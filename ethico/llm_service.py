@@ -5,6 +5,7 @@ from typing import Any
 from openai import AsyncOpenAI
 
 from ethico.constants import (
+    EVALUATION_FOLLOWUP_PROMPT,
     OPENAI_TOOLS,
     READINESS_PROMPT,
     SYSTEM_PROMPT,
@@ -73,6 +74,22 @@ def create_message_list(history: list[tuple[str, str]]) -> list[dict[str, str]]:
         messages.append({"role": "user", "content": previous_question})
         if previous_answer:
             messages.append({"role": "assistant", "content": previous_answer})
+    return messages
+
+
+def create_followup_message_list(
+    history: list[tuple[str, str]],
+    dilemma: dict[str, Any] | None,
+    evaluation: dict[str, Any],
+) -> list[dict[str, str]]:
+    messages = create_message_list(history)
+    messages[0] = {
+        "role": "system",
+        "content": EVALUATION_FOLLOWUP_PROMPT.format(
+            dilemma=json.dumps(dilemma, ensure_ascii=False),
+            evaluation=json.dumps(evaluation, ensure_ascii=False),
+        ),
+    }
     return messages
 
 

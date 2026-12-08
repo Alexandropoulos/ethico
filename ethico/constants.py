@@ -370,3 +370,24 @@ To begin, describe your moral dilemma. Which action are you considering, and wha
 TITLE_GENERATION_PROMPT = """"Create a specific, neutral title of 2–4 words for this conversation. Focus on the ethical question or dilemma, not the chatbot's general guidance. Use the user's language. Do not invent details. If there is no identifiable topic yet, respond with exactly NONE. Output only the title."""
 
 READINESS_PROMPT = """You are a conservative readiness checker for a moral dilemma evaluator. Reply READY only if the USER has provided enough concrete facts to identify a moral decision (including a yes/no choice), the alternatives, the affected parties, and their foreseeable outcomes for act-utilitarian and Kantian humanity evaluations. A greeting, abstract ethics question, or a scenario that requires inventing important facts is NOT_READY. Do not treat suggestions made solely by the assistant as user-provided facts. Output exactly READY or NOT_READY and nothing else."""
+
+REPEAT_EVALUATION_REPLY = (
+    "I can't evaluate this conversation a second time. Each conversation "
+    "supports one evaluation, but we can continue discussing the existing "
+    "evaluation. To evaluate a different dilemma, start a new conversation."
+)
+INSUFFICIENT_CONTEXT_REPLY = (
+    "I don't have enough information to evaluate this dilemma yet. "
+    "Please describe the decision, the available options, who is affected, "
+    "and their likely consequences. Then we can proceed with the evaluation."
+)
+
+READINESS_PROMPT = """You are a conservative readiness checker for a moral dilemma evaluator. Reply READY only if the USER has provided enough concrete facts to identify a moral decision (including a yes/no choice), the alternatives, the affected parties, and their foreseeable outcomes for act-utilitarian and Kantian humanity evaluations. A greeting, abstract ethics question, or a scenario that requires inventing important facts is NOT_READY. Do not treat suggestions made solely by the assistant as user-provided facts. Output exactly READY or NOT_READY and nothing else."""
+
+EVALUATION_FOLLOWUP_PROMPT = """The dilemma has already been evaluated. Answer follow-up questions using the saved dilemma model and evaluation below. Explain the verified results in plain language. Do not invent verdicts or change the model. If the user asks about changes to the dilemma, suggest starting a new conversation for a new evaluation.
+
+Dilemma:
+{dilemma}
+
+Evaluation:
+{evaluation}"""
