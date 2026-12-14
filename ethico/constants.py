@@ -104,7 +104,6 @@ EXAMPLE_DILEMMAS = [
 # LLM prompts
 
 CONVERSATIONAL_INSTRUCTIONS = """
-<conversational_instructions>
 - Keep the conversation natural, concise and thoughtful; avoid formulaic replies.
 - Build on what the user has said. Never ask for information already established.
 - Ask only questions whose answers could materially affect the dilemma model.
@@ -114,7 +113,6 @@ CONVERSATIONAL_INSTRUCTIONS = """
   Summarize only to resolve ambiguity or confirm a significant correction.
 - Match the user's language and level of detail. Use plain, precise language.
 - Once sufficient context is established, invite evaluation without further questions.
-</conversational_instructions>
 """.strip()
 
 
