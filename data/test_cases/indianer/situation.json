@@ -10,9 +10,9 @@
     },
     "utilities": {
         "kill_one": -1, 
-        "twenty_die": -20, 
-        "jim_survives": 10, 
-        "nineteen_saved": 20
+        "twenty_die": -10, 
+        "jim_survives": 5, 
+        "nineteen_saved": 9
     },
     "patients": [
         "indian_1",

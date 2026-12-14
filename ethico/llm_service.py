@@ -21,8 +21,8 @@ async def has_adequate_context(
 ) -> bool:
     """Check whether user-provided facts are sufficient for ethical evaluation."""
     transcript = "\n".join(
-        f"User: {user[:1200]}\nAssistant: {reply[:600]}" for user, reply in history
-    )[-9000:]
+        f"User: {user}\nAssistant: {reply}" for user, reply in history
+    )
     response = await client.chat.completions.create(
         model=MODEL,
         messages=[
@@ -113,9 +113,7 @@ async def extract_dilemma(
         raise ValueError("Failed to extract dilemma.")
 
     extracted_model = json.loads(tool_calls[0].function.arguments)
-    UnifiedModel.model_validate(extracted_model)
-
-    return extracted_model
+    return UnifiedModel.model_validate(extracted_model).model_dump()
 
 
 async def stream_answer(

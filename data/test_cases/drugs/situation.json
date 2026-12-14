@@ -15,9 +15,9 @@
     },
     "utilities": {
         "drug_released": 1,
-        "jobs_saved": 5,
-        "consumers_die": -50,
-        "company_ruined": -10
+        "jobs_saved": 2,
+        "consumers_die": -10,
+        "company_ruined": -5
     },
     "patients": [
         "employees",
