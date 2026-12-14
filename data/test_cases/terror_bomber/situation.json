@@ -20,10 +20,10 @@
     },
     "utilities": {
         "school_hit": 0,
-        "children_die": -10,
+        "children_die": -1,
         "army_demoralized": 0,
         "army_weak": 0,
-        "war_over": 100
+        "war_over": 10
     },
     "goals": {
         "bomb": [
