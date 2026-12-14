@@ -21,6 +21,7 @@ app.add_page(
 app.add_page(
     about,
     title="About THUFIR",
+    on_load=AuthState.restore_session,
 )
 app.add_page(
     dilemmas,

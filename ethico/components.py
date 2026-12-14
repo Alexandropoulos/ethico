@@ -8,9 +8,7 @@ from ethico.constants import INTRO_MESSAGE
 from ethico.state import State
 
 
-def sidebar_item(
-    text: str, icon: str, href: str, on_click: Callable | None = None
-) -> rx.Component:
+def sidebar_link(text: str, icon: str, href: str) -> rx.Component:
     return rx.link(
         rx.hstack(
             rx.icon(icon),
@@ -18,26 +16,35 @@ def sidebar_item(
             **style.sidebar_link_row,
         ),
         href=href,
-        on_click=on_click,
         **style.sidebar_link_style,
+    )
+
+
+def sidebar_action(
+    text: str,
+    icon: str,
+    on_click: Callable,
+    disabled: bool | rx.Var[bool] = False,
+) -> rx.Component:
+    return rx.button(
+        rx.hstack(
+            rx.icon(icon),
+            rx.text(text, **style.sidebar_link_text),
+            **style.sidebar_link_row,
+        ),
+        type="button",
+        on_click=on_click,
+        disabled=disabled,
+        **style.sidebar_action_style,
     )
 
 
 def sidebar_items() -> rx.Component:
     return rx.vstack(
-        rx.link(
-            rx.hstack(
-                rx.icon("plus"),
-                rx.text("New", **style.sidebar_link_text),
-                **style.sidebar_link_row,
-            ),
-            as_="button",
-            type="button",
-            on_click=State.new_conversation,
-            disabled=State.processing,
-            **style.sidebar_link_style,
+        sidebar_action(
+            "New", "plus", State.new_conversation, disabled=State.processing
         ),
-        sidebar_item("Dilemmas", "scale", "/dilemmas"),
+        sidebar_link("Dilemmas", "scale", "/dilemmas"),
         **style.sidebar_navigation,
     )
 
@@ -108,10 +115,10 @@ def sidebar() -> rx.Component:
         rx.vstack(
             rx.cond(
                 AuthState.is_authenticated,
-                sidebar_item("Log out", "log-out", "/", AuthState.sign_out),
-                sidebar_item("Log in", "log-in", "/login"),
+                sidebar_action("Log out", "log-out", AuthState.sign_out),
+                sidebar_link("Log in", "log-in", "/login"),
             ),
-            sidebar_item("About", "info", "/about"),
+            sidebar_link("About", "info", "/about"),
             rx.divider(),
             rx.cond(
                 AuthState.is_authenticated,
@@ -171,7 +178,7 @@ def chat() -> rx.Component:
 
 
 def action_bar() -> rx.Component:
-    enabled = AuthState.auth_checked & AuthState.is_authenticated  # type: ignore
+    enabled = AuthState.is_authenticated
     return rx.vstack(
         rx.hstack(
             rx.input(

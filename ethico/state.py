@@ -65,7 +65,7 @@ class State(rx.State):
         self.dilemma_panel_open = not self.dilemma_panel_open
 
     def _clear_chat(self):
-        """Called by AuthState on login and logout."""
+        """Called by AuthState when authentication or identity changes."""
         self.question = ""
         self.chat_history = []
         self.dilemma_json = ""
@@ -87,33 +87,33 @@ class State(rx.State):
             rows = await list_conversations(client)
             if self.chat_generation == generation:
                 self.conversations = rows
-        except (PermissionError, AuthError, httpx.RequestError, DatabaseAPIError):
-            self.error = "Could not load your conversations."
+        except (PermissionError, AuthError):
+            self.error = auth.auth_error or "Could not verify your session."
+        except (httpx.RequestError, DatabaseAPIError):
+            self.error = auth.auth_error or "Could not load your conversations."
 
     @rx.event
     async def open_conversation(self, conversation_id: str):
         """Switch chat context to the selected conversation."""
         if self.processing:
             return
-        if self.conversation_id == conversation_id:
-            return rx.redirect("/")
-
         auth = await self.get_state(AuthState)
+        generation = self.chat_generation
         try:
             client = await auth._authenticated_client()
-            generation = self.chat_generation
+            if self.chat_generation != generation:
+                return
+            if self.conversation_id == conversation_id:
+                return rx.redirect("/")
             rows = await list_messages(client, conversation_id)
             saved = await get_conversation_evaluation(client, conversation_id)
             if self.chat_generation != generation:
                 return
-        except (
-            PermissionError,
-            AuthError,
-            httpx.RequestError,
-            DatabaseAPIError,
-            ValueError,
-        ):
-            self.error = "Could not open this conversation."
+        except (PermissionError, AuthError):
+            self.error = auth.auth_error or "Could not verify your session."
+            return
+        except (httpx.RequestError, DatabaseAPIError, ValueError):
+            self.error = auth.auth_error or "Could not open this conversation."
             return
 
         history: list[tuple[str, str]] = []
@@ -273,11 +273,14 @@ class State(rx.State):
                 return
 
             auth = await self.get_state(AuthState)
+            generation = self.chat_generation
             try:
                 supabase = await auth._authenticated_client()
                 user_id = auth.user_id
             except (PermissionError, AuthError, httpx.RequestError):
-                self.error = "Please log in before using the chat."
+                self.error = auth.auth_error or "Could not verify your session."
+                return
+            if self.chat_generation != generation:
                 return
 
             is_evaluation = question.lower().strip(" !?.") == "evaluate"

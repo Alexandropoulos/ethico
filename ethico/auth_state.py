@@ -9,6 +9,17 @@ from supabase_auth.types import Session, User
 
 from .database import create_supabase_client
 
+INVALID_SESSION_CODES = {
+    "bad_jwt",
+    "invalid_jwt",
+    "session_not_found",
+    "session_expired",
+    "refresh_token_not_found",
+    "refresh_token_already_used",
+    "user_not_found",
+    "user_banned",
+}
+
 
 class AuthState(rx.State):
     email: str = ""
@@ -28,7 +39,7 @@ class AuthState(rx.State):
 
     @rx.var
     def is_authenticated(self) -> bool:
-        return bool(self.user_id and self.stored_session)
+        return bool(self.auth_checked and self.user_id and self.stored_session)
 
     @rx.event
     def set_email(self, value: str) -> None:
@@ -42,28 +53,36 @@ class AuthState(rx.State):
     # Internal helper methods
     # --------------------------
 
-    def _save_session(self, session: Session, user: User | None = None) -> None:
-        """Save the latest Supabase session credentials."""
+    async def _save_session(
+        self, session: Session, user: User | None = None, *, reset_chat: bool = False
+    ) -> None:
+        """Store verified credentials and reset chat if the identity changes."""
+        identity = user if user is not None else session.user
+        user_id = str(identity.id)
+        if reset_chat or self.user_id != user_id:
+            await self._reset_chat_state()
+
         self.stored_session = json.dumps(
             {
                 "access_token": session.access_token,
                 "refresh_token": session.refresh_token,
             }
         )
-
-        identity = user if user is not None else session.user
-        self.user_id = str(identity.id)
+        self.user_id = user_id
         self.user_email = identity.email or ""
+        self.auth_checked = True
 
-    def _clear_session(self) -> None:
+    async def _clear_session(self) -> None:
+        """Clear credentials, identity and the associated chat state."""
         self.stored_session = ""
         self.user_id = ""
         self.user_email = ""
+        await self._reset_chat_state()
 
     def _parse_session(self, stored_session: str) -> dict[str, str]:
         try:
             tokens = json.loads(stored_session)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, TypeError) as exc:
             raise PermissionError("Malformed session credentials.") from exc
 
         if not isinstance(tokens, dict) or not all(
@@ -75,76 +94,70 @@ class AuthState(rx.State):
         return tokens
 
     async def _authenticated_client(self) -> AsyncClient:
-        """
-        Create a client authenticated as the current user.
-
-        Supabase validates the session and refreshes
-        expired access tokens when necessary.
-        """
-        if not self.stored_session:
-            raise PermissionError("Authentication required.")
-
-        tokens = self._parse_session(self.stored_session)
-
-        client = await create_supabase_client()
-
-        response = await client.auth.set_session(
-            tokens["access_token"],
-            tokens["refresh_token"],
-        )
-
-        if not response.session:
-            raise PermissionError("Invalid session.")
-
-        # Retrieve verified identity from Supabase.
-        user_response = await client.auth.get_user()
-        user = user_response.user if user_response else None
-
-        if not user:
-            raise PermissionError("User verification failed.")
-
-        # Save rotated tokens, if Supabase refreshed them.
-        self._save_session(response.session, user)
-
-        return client
-
-    async def _restore_session(self) -> bool:
-        self.auth_checked = False
+        """Verify the session and handle authentication failures consistently."""
         self.auth_error = ""
-        previous_user = self.user_id
-        self.user_id = ""
-        self.user_email = ""
-        authenticated = False
-
         try:
-            if self.stored_session:
-                await self._authenticated_client()
-                authenticated = True
+            if not self.stored_session:
+                raise PermissionError("Authentication required.")
+
+            tokens = self._parse_session(self.stored_session)
+            client = await create_supabase_client()
+            response = await client.auth.set_session(
+                tokens["access_token"],
+                tokens["refresh_token"],
+            )
+            if not response.session:
+                raise PermissionError("Invalid session.")
+
+            # Retain rotated credentials even if the following verification fails.
+            self.stored_session = json.dumps(
+                {
+                    "access_token": response.session.access_token,
+                    "refresh_token": response.session.refresh_token,
+                }
+            )
+            user_response = await client.auth.get_user(response.session.access_token)
+            user = user_response.user if user_response else None
+            if not user:
+                raise PermissionError("User verification failed.")
+
+            await self._save_session(response.session, user)
+            return client
+
         except (PermissionError, AuthSessionMissingError):
-            self._clear_session()
+            await self._clear_session()
             self.auth_error = "Your session is invalid. Please log in again."
-        except AuthApiError as exc:
-            if exc.code in {
-                "bad_jwt",
-                "session_not_found",
-                "session_expired",
-                "refresh_token_not_found",
-                "refresh_token_already_used",
-                "user_not_found",
-                "user_banned",
-            }:
-                self._clear_session()
+            raise
+        except AuthError as exc:
+            if getattr(exc, "code", None) in INVALID_SESSION_CODES:
+                await self._clear_session()
                 self.auth_error = "Your session is invalid. Please log in again."
             else:
                 self.auth_error = "Could not verify your session. Please try again."
-        except (AuthError, httpx.RequestError):
+            raise
+        except httpx.RequestError:
             self.auth_error = "Could not verify your session. Please try again."
+            raise
         finally:
-            if previous_user != self.user_id:
-                await self._reset_chat_state()
             self.auth_checked = True
 
-        return authenticated
+    async def _restore_session(self) -> bool:
+        """Restore authentication without discarding chat on temporary failures."""
+        self.auth_checked = False
+        self.auth_error = ""
+        try:
+            if not self.stored_session:
+                if self.user_id:
+                    await self._clear_session()
+                return False
+
+            await self._authenticated_client()
+            return True
+        except (PermissionError, AuthError, httpx.RequestError):
+            # Session invalidation and error messages are handled above.
+            return False
+        finally:
+            self.auth_checked = True
 
     async def _reset_chat_state(self) -> None:
         """Never carry an in-memory chat across sign-in or sign-out."""
@@ -173,9 +186,7 @@ class AuthState(rx.State):
             )
 
             if response.session:
-                await self._reset_chat_state()
-                self._save_session(response.session)
-                self.auth_checked = True
+                await self._save_session(response.session, reset_chat=True)
                 return rx.redirect("/")
 
             self.auth_error = (
@@ -210,9 +221,7 @@ class AuthState(rx.State):
                 self.auth_error = "Login failed."
                 return
 
-            await self._reset_chat_state()
-            self._save_session(response.session)
-            self.auth_checked = True
+            await self._save_session(response.session, reset_chat=True)
 
             return rx.redirect("/")
 
@@ -241,8 +250,7 @@ class AuthState(rx.State):
         self.auth_error = ""
         saved_session = self.stored_session
 
-        await self._reset_chat_state()
-        self._clear_session()
+        await self._clear_session()
         self.password = ""
         self.auth_checked = True
 
