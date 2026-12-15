@@ -1,27 +1,22 @@
-FROM python:3.13-slim
+FROM python:3.12-slim-bookworm
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3-dev \
-    make \
-    gcc-12 \
-    g++-12 \
-    && rm -rf /var/lib/apt/lists/*
-
-ENV CC=gcc-12
-ENV CXX=g++-12
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
-# Install ethics_engine's own minimal deps first, mirroring its own Dockerfile
-RUN pip install --no-cache-dir setuptools requests pyeda PyYAML
-
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    build-essential \
+    python3-dev \
+    unzip \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY . .
 
-RUN cd ethics_engine && python setup.py install
+RUN uv sync --locked
 
-EXPOSE 7860
+ENV PATH="/app/.venv/bin:$PATH"
 
-CMD ["python", "app.py"]
+EXPOSE 3000 8000
+
+CMD ["uv", "run", "reflex", "run"]
