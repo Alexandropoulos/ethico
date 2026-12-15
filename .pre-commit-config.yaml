@@ -8,9 +8,11 @@ repos:
         entry: uv run --no-sync ruff check --fix
         language: system
         types: [python]
+        stages: [pre-commit]
 
       - id: ruff-format
         name: Ruff formatting
         entry: uv run --no-sync ruff format
         language: system
         types: [python]
+        stages: [pre-commit]
