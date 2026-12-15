@@ -1,0 +1,13 @@
+.git
+.venv
+.web
+.states
+.env
+.env.*
+__pycache__
+**/__pycache__
+.pytest_cache
+.ruff_cache
+**/*.pyc
+ethics_engine/build
+ethics_engine/.git
