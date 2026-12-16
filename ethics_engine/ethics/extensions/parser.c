@@ -18,18 +18,18 @@
             "-O3"
         ],
         "include_dirs": [
-            "/mnt/d/source/ethico/ethics_engine/cudd-3.0.0/.",
-            "/mnt/d/source/ethico/ethics_engine/cudd-3.0.0/cudd",
-            "/mnt/d/source/ethico/ethics_engine/cudd-3.0.0/epd",
-            "/mnt/d/source/ethico/ethics_engine/cudd-3.0.0/mtr",
-            "/mnt/d/source/ethico/ethics_engine/cudd-3.0.0/st",
-            "/mnt/d/source/ethico/ethics_engine/cudd-3.0.0/util"
+            "/mnt/c/repos/ethico/ethics_engine/cudd-3.0.0/.",
+            "/mnt/c/repos/ethico/ethics_engine/cudd-3.0.0/cudd",
+            "/mnt/c/repos/ethico/ethics_engine/cudd-3.0.0/epd",
+            "/mnt/c/repos/ethico/ethics_engine/cudd-3.0.0/mtr",
+            "/mnt/c/repos/ethico/ethics_engine/cudd-3.0.0/st",
+            "/mnt/c/repos/ethico/ethics_engine/cudd-3.0.0/util"
         ],
         "libraries": [
             "cudd"
         ],
         "library_dirs": [
-            "/mnt/d/source/ethico/ethics_engine/cudd-3.0.0/cudd/.libs"
+            "/mnt/c/repos/ethico/ethics_engine/cudd-3.0.0/cudd/.libs"
         ],
         "name": "ethics.extensions.parser",
         "sources": [
